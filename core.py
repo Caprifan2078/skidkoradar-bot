@@ -115,14 +115,29 @@ def _price(value: Any) -> Decimal | None:
 
 
 def _availability(product: dict) -> str:
-    # Presence in an online catalog is not evidence of in-store inventory.
+    """Fail closed on contradictory or malformed inventory signals."""
+    import math
+    signals = set()
     for key in ("stock", "quantity", "stock_count", "remaining", "inventory"):
-        if key in product and isinstance(product[key], (int, float)) and not isinstance(product[key], bool):
-            return "есть" if product[key] > 0 else "нет"
+        if key not in product or product[key] is None:
+            continue
+        value = product[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "не подтверждено"
+        if isinstance(value, float) and not math.isfinite(value):
+            return "не подтверждено"
+        if value < 0:
+            return "не подтверждено"
+        signals.add(value > 0)
     for key in ("in_stock", "available", "is_available"):
-        if key in product and isinstance(product[key], bool):
-            return "есть" if product[key] else "нет"
-    return "не подтверждено"
+        if key not in product or product[key] is None:
+            continue
+        if not isinstance(product[key], bool):
+            return "не подтверждено"
+        signals.add(product[key])
+    if len(signals) != 1:
+        return "не подтверждено"
+    return "есть" if True in signals else "нет"
 
 
 def parse_products(payload: Any) -> list[dict]:
@@ -131,7 +146,10 @@ def parse_products(payload: Any) -> list[dict]:
         name = row.get("name") or row.get("title") or row.get("product_name") or ""
         if not name:
             continue
-        price = _price(row.get("price") or row.get("current_price") or row.get("regular_price"))
+        # An explicitly supplied but invalid current price is not a regular-price offer.
+        # Prefer the explicit current price field when present.
+        price = _price(next((row[k] for k in ("current_price", "price", "regular_price")
+                             if k in row and row[k] is not None), None))
         if not price:
             continue
         old = _price(row.get("old_price") or row.get("previous_price") or row.get("price_before_discount"))
