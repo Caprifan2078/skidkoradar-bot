@@ -104,7 +104,7 @@ def _price(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, dict):
-        return _price(value.get("value") or value.get("amount"))
+        return _price(value["value"] if value.get("value") is not None else value.get("amount"))
     try:
         d = Decimal(str(value).replace("\u00a0", "").replace(" ", "").replace("₽", "").replace(",", "."))
         if 0 < d < 1_000_000_000:
@@ -169,6 +169,8 @@ def extract_query(post: str) -> str:
             return ean
     lines = []
     for raw in cleaned.splitlines():
+        if re.match(r"^[^\w#]*#", raw):
+            continue
         line = re.sub(r"^[\s\W_]+", "", raw).strip()
         if not line or line.startswith("#"):
             continue
@@ -189,6 +191,11 @@ def matches(query: str, product: dict) -> bool:
     if not words:
         return False
     normalized = product["name"].casefold().replace("ё", "е")
+    # Never discard explicit numeric qualifiers (pack size, volume, model).
+    number_pattern = r"[0-9]+(?:[.,][0-9]+)?"
+    numbers = {n.replace(",", ".") for n in re.findall(number_pattern, q)}
+    if numbers and not numbers.issubset({n.replace(",", ".") for n in re.findall(number_pattern, normalized)}):
+        return False
     return all(word.replace("ё", "е") in normalized for word in words[:5])
 
 
